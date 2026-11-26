@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.DS_Store
+npm-debug.log*
+
+# Local overrides and anything secret-shaped. Never commit these.
+.env.local
+.env.*.local
