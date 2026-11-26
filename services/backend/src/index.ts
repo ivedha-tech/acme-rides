@@ -1,3 +1,4 @@
+import { tracing } from './tracing';
 import { createApp } from './app';
 import { loadConfig } from './config';
 import { RideService } from './domain/rideService';
@@ -22,7 +23,9 @@ function main(): void {
 
   const shutdown = (signal: string): void => {
     log({ level: 'info', msg: 'shutting down', signal });
-    server.close(() => process.exit(0));
+    server.close(() => {
+      void (tracing ? tracing.shutdown() : Promise.resolve()).finally(() => process.exit(0));
+    });
     setTimeout(() => process.exit(1), 10_000).unref();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));

@@ -17,5 +17,11 @@
   "devDependencies": {
     "@types/node": "^20.17.10",
     "typescript": "^5.6.3"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
+    "@opentelemetry/instrumentation-http": "^0.301.2",
+    "@opentelemetry/sdk-node": "^0.301.2"
   }
 }
