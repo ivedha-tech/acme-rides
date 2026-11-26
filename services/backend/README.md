@@ -40,3 +40,11 @@ npm ci
 npm test        # compiles to .test-build/ and runs node:test
 npm run dev     # build and start on $PORT
 ```
+
+## Tracing
+
+OpenTelemetry tracing starts only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (service name from `OTEL_SERVICE_NAME`, default `acme-rides-backend`). Unset, nothing is sent.
+
+## Deploy (dit2)
+
+A push to `main` under `services/backend/**` runs the `cb-acme-rides-backend-dit2` Cloud Build trigger. It builds and pushes the image, then opens a pull request in `acme-rides-gitops` (`apps/acme-rides/backend/dit2`). Merging that pull request lets Argo CD roll it out.
