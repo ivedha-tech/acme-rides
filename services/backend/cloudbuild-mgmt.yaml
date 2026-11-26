@@ -1,0 +1,202 @@
+# House pipeline for acme-rides / backend (services/backend/cloudbuild-mgmt.yaml): build, push, sign, attest, and pin the image in the GitOps overlay.
+# Rendered by PlatformNEX (greenfield) from the house build template; change the template, not this file.
+# The trigger is made by IaC pull request and passes what the environment decides:
+#   _TARGET_ENV, _AR_REPO, _GITOPS_PATH, _COSIGN_KEY, _PRIVATE_POOL, _GITHUB_APP_ID, _GITHUB_APP_INSTALLATION_ID
+# Secrets are never baked into the image: they reach the pod at runtime.
+substitutions:
+  _PRODUCT: acme-rides
+  _MICROSERVICE: backend
+  _TARGET_ENV: ""
+  # <location>-docker.pkg.dev/<build project>/<product>/<image>, from the trigger.
+  _AR_REPO: ""
+  # gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>, from the trigger.
+  _COSIGN_KEY: ""
+  _COSIGN_KEY_VERSION: "1"
+  _ATTESTOR: cosign-attestor
+  # projects/<p>/locations/<l>/workerPools/<pool>, from the trigger.
+  _PRIVATE_POOL: ""
+  _GITOPS_REPO_OWNER: ivedha-tech
+  _GITOPS_REPO_NAME: acme-rides-gitops
+  _GITOPS_BRANCH: main
+  _GITOPS_PATH: ""
+  # The tier's GitOps writer App, from the trigger.
+  _GITHUB_APP_ID: ""
+  _GITHUB_APP_INSTALLATION_ID: ""
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  # A trigger may pass settings this file doesn't use; check-settings refuses the ones it needs and lacks.
+  substitutionOption: ALLOW_LOOSE
+  pool:
+    name: ${_PRIVATE_POOL}
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$PROJECT_ID/secrets/cloudbuild-gh-app-private-key/versions/latest
+      env: GITHUB_APP_PEM
+
+steps:
+  # Nothing is built unless everything a signed, pinned release needs is here.
+  - id: check-settings
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        missing=""
+        [ -n "${_TARGET_ENV}" ] || missing="$${missing} _TARGET_ENV"
+        [ -n "${_AR_REPO}" ] || missing="$${missing} _AR_REPO"
+        [ -n "${_GITOPS_PATH}" ] || missing="$${missing} _GITOPS_PATH"
+        [ -n "${_COSIGN_KEY}" ] || missing="$${missing} _COSIGN_KEY"
+        [ -n "${_GITHUB_APP_ID}" ] || missing="$${missing} _GITHUB_APP_ID"
+        [ -n "${_GITHUB_APP_INSTALLATION_ID}" ] || missing="$${missing} _GITHUB_APP_INSTALLATION_ID"
+        if [ -n "$${missing}" ]; then echo "services/backend/cloudbuild-mgmt.yaml: the trigger passes no$${missing}" >&2; exit 1; fi
+
+  - id: docker-build
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "services/backend/Dockerfile", "-t", "${_AR_REPO}:${SHORT_SHA}", "-t", "${_AR_REPO}:${_TARGET_ENV}", "services/backend"]
+    waitFor: [check-settings]
+
+  - id: docker-push
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "--all-tags", "${_AR_REPO}"]
+    waitFor: [docker-build]
+
+  # The overlay pins the image by digest (ADR-0021), so admission can check exactly what was signed.
+  - id: resolve-digest
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        digest=$$(gcloud artifacts docker images describe "${_AR_REPO}:${SHORT_SHA}" --format='value(image_summary.digest)')
+        case "$${digest}" in sha256:*) ;; *) echo "no digest for ${_AR_REPO}:${SHORT_SHA}" >&2; exit 1 ;; esac
+        echo "$${digest}" > /workspace/image-digest.txt
+    waitFor: [docker-push]
+
+  - id: cosign-auth-prep
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        mkdir -p /workspace/cosign-auth
+        registry="${_AR_REPO}"; registry="$${registry%%/*}"
+        token=$$(gcloud auth print-access-token)
+        auth_b64=$$(printf 'oauth2accesstoken:%s' "$${token}" | base64 -w0)
+        printf '{"auths":{"%s":{"auth":"%s"}}}' "$${registry}" "$${auth_b64}" > /workspace/cosign-auth/config.json
+    waitFor: [docker-push]
+
+  # gcr.io/projectsigstore/cosign is distroless with no shell, so a pinned cosign release runs in the gcloud image.
+  - id: cosign-sign
+    name: gcr.io/cloud-builders/gcloud
+    env: ["HOME=/tmp", "DOCKER_CONFIG=/workspace/cosign-auth"]
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        curl -fsSL -o /tmp/cosign https://github.com/sigstore/cosign/releases/download/v2.4.1/cosign-linux-amd64
+        chmod 0755 /tmp/cosign
+        /tmp/cosign sign --yes --key="${_COSIGN_KEY}" "${_AR_REPO}@$$(cat /workspace/image-digest.txt)"
+    waitFor: [cosign-auth-prep, resolve-digest]
+
+  # The attestation Binary Authorization reads at admission (ADR-0019). A digest already attested (a retry) isn't attested twice.
+  - id: binauthz-attest
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        key="${_COSIGN_KEY}"; key="$${key#gcpkms://}"
+        IFS=/ read -r _ kproject _ klocation _ kring _ kname <<< "$${key}"
+        if [ -z "$${kname}" ]; then echo "_COSIGN_KEY isn't a gcpkms:// key path" >&2; exit 1; fi
+        artifact="${_AR_REPO}@$$(cat /workspace/image-digest.txt)"
+        attestation_exists() {
+          gcloud container binauthz attestations list --project="${PROJECT_ID}" \
+            --attestor="${_ATTESTOR}" --attestor-project="${PROJECT_ID}" \
+            --artifact-url="$${artifact}" --limit=1 --format='value(name)' 2>/dev/null | grep -q .
+        }
+        if attestation_exists; then
+          echo "attestation already exists for $${artifact}"
+        elif gcloud beta container binauthz attestations sign-and-create \
+          --project="${PROJECT_ID}" \
+          --artifact-url="$${artifact}" \
+          --attestor="${_ATTESTOR}" --attestor-project="${PROJECT_ID}" \
+          --keyversion-project="$${kproject}" --keyversion-location="$${klocation}" \
+          --keyversion-keyring="$${kring}" --keyversion-key="$${kname}" \
+          --keyversion="${_COSIGN_KEY_VERSION}" --quiet; then
+          echo "created attestation for $${artifact}"
+        elif attestation_exists; then
+          echo "attestation was created concurrently for $${artifact}"
+        else
+          echo "failed to attest $${artifact}" >&2; exit 1
+        fi
+    waitFor: [cosign-sign]
+
+  # Pin the image in the overlay by pull request (the GitOps repository takes no direct pushes), as the tier's GitHub App.
+  # Merging is tried, and left to a person where the repository's rules ask for one.
+  - id: gitops-write
+    name: python:3.12-slim
+    entrypoint: bash
+    secretEnv: [GITHUB_APP_PEM]
+    env:
+      - _GITHUB_APP_ID=${_GITHUB_APP_ID}
+      - _GITHUB_APP_INSTALLATION_ID=${_GITHUB_APP_INSTALLATION_ID}
+      - _GITOPS_REPO_OWNER=${_GITOPS_REPO_OWNER}
+      - _GITOPS_REPO_NAME=${_GITOPS_REPO_NAME}
+      - _GITOPS_BRANCH=${_GITOPS_BRANCH}
+      - _GITOPS_PATH=${_GITOPS_PATH}
+      - _PRODUCT=${_PRODUCT}
+      - _MICROSERVICE=${_MICROSERVICE}
+      - _TARGET_ENV=${_TARGET_ENV}
+      - _AR_REPO=${_AR_REPO}
+      - SHORT_SHA=${SHORT_SHA}
+      - BUILD_ID=${BUILD_ID}
+    args:
+      - -ec
+      - |
+        apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl >/dev/null
+        pip install -q --no-cache-dir pyjwt cryptography
+        jwt=$$(python3 -c "import jwt,os,time; print(jwt.encode({'iat':int(time.time()),'exp':int(time.time())+540,'iss':os.environ['_GITHUB_APP_ID']},os.environ['GITHUB_APP_PEM'],algorithm='RS256'))")
+        token=$$(curl -fsS -X POST -H "Authorization: Bearer $${jwt}" -H "Accept: application/vnd.github+json" "https://api.github.com/app/installations/$${_GITHUB_APP_INSTALLATION_ID}/access_tokens" | python3 -c "import json,sys; print(json.load(sys.stdin)['token'])")
+        repo="$${_GITOPS_REPO_OWNER}/$${_GITOPS_REPO_NAME}"
+        api="https://api.github.com/repos/$${repo}"
+        gh_api() { curl -sS -H "Authorization: token $${token}" -H "Accept: application/vnd.github+json" "$$@"; }
+        # One bot branch per component and environment, so two builds never race on a shared one.
+        branch="bot/$${_PRODUCT}-$${_MICROSERVICE}-image-bump-$${_TARGET_ENV}"
+        git clone --depth=1 --branch="$${_GITOPS_BRANCH}" "https://x-access-token:$${token}@github.com/$${repo}.git" /tmp/gitops
+        cd /tmp/gitops
+        file="$${_GITOPS_PATH}/kustomization.yaml"
+        if [ ! -f "$${file}" ]; then echo "no $${file} in $${repo}" >&2; exit 1; fi
+        digest=$$(cat /workspace/image-digest.txt)
+        sed -i -E "s|^([[:space:]]*newTag:).*|\1 \"$${SHORT_SHA}\"|" "$${file}"
+        if grep -qE '^[[:space:]]*digest:' "$${file}"; then
+          sed -i -E "s|^([[:space:]]*digest:).*|\1 \"$${digest}\"|" "$${file}"
+        else
+          sed -i -E "/^[[:space:]]*newTag:/a\\    digest: \"$${digest}\"" "$${file}"
+        fi
+        if git diff --quiet; then echo "the overlay already pins $${SHORT_SHA}"; exit 0; fi
+        title="$${_PRODUCT}-$${_MICROSERVICE}($${_TARGET_ENV}): image $${SHORT_SHA}"
+        git checkout -q -b "$${branch}"
+        git -c user.email="$${_GITHUB_APP_ID}+platformnex-build[bot]@users.noreply.github.com" -c user.name="platformnex-build[bot]" \
+          commit -q -am "$${title}" -m "Build: $${BUILD_ID}" -m "Image: $${_AR_REPO}@$${digest}"
+        git push -q --force origin "$${branch}"
+        number=$$(gh_api "$${api}/pulls?head=$${_GITOPS_REPO_OWNER}:$${branch}&state=open" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['number'] if d else '')")
+        if [ -z "$${number}" ]; then
+          export PR_TITLE="$${title}" PR_HEAD="$${branch}" PR_BODY="Build $${BUILD_ID} pins $${_AR_REPO}@$${digest}. Merging it rolls $${_MICROSERVICE} in $${_TARGET_ENV} through Argo CD."
+          python3 -c "import json,os; print(json.dumps({'title':os.environ['PR_TITLE'],'head':os.environ['PR_HEAD'],'base':os.environ['_GITOPS_BRANCH'],'body':os.environ['PR_BODY']}))" > /tmp/pr.json
+          number=$$(gh_api -X POST "$${api}/pulls" -d @/tmp/pr.json | python3 -c "import json,sys; print(json.load(sys.stdin).get('number',''))")
+          if [ -z "$${number}" ]; then echo "the pull request couldn't be opened in $${repo}" >&2; exit 1; fi
+        fi
+        echo "pull request #$${number}: https://github.com/$${repo}/pull/$${number}"
+        for attempt in 1 2 3 4 5; do
+          merged=$$(gh_api -X PUT "$${api}/pulls/$${number}/merge" -d '{"merge_method":"squash"}' | python3 -c "import json,sys; d=json.load(sys.stdin); print('yes' if d.get('merged') else d.get('message',''))")
+          case "$${merged}" in
+            yes) echo "merged; Argo CD rolls the Deployment next"; break ;;
+            *"not mergeable"*|*"Base branch was modified"*) sleep 5 ;;
+            *) echo "not merged automatically ($${merged}): a person merges https://github.com/$${repo}/pull/$${number}"; break ;;
+          esac
+        done
+    waitFor: [binauthz-attest]
+
+timeout: 1800s
