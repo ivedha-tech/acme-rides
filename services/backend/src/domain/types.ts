@@ -12,6 +12,19 @@ export interface FareEstimate {
   distanceKm: number;
   durationMin: number;
   surgeMultiplier: number;
+  /** The promo code applied to `amount`; absent when none was used. */
+  promoCode?: string;
+  /** What the promo code took off the fare, in major units; present with `promoCode`. */
+  discount?: number;
+}
+
+/** A percentage discount riders can claim with a code. */
+export interface PromoCode {
+  /** Upper-case letters and digits. */
+  code: string;
+  percentOff: number;
+  /** ISO 8601 instant after which the code is no longer accepted. */
+  expiresAt: string;
 }
 
 export const TRIP_STATUSES = [
@@ -62,4 +75,6 @@ export interface Trip {
 export interface RideRequest {
   pickup: Place;
   dropoff: Place;
+  /** Normalised (trimmed, upper-case) promo code, when the rider supplied one. */
+  promoCode?: string;
 }

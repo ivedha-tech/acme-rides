@@ -31,14 +31,29 @@ export function parsePlace(value: unknown, field: string): Place {
   return { id, name, lat, lng };
 }
 
+const PROMO_CODE_FORMAT = /^[A-Z0-9]{3,20}$/;
+
+/** Promo codes are case-insensitive: surrounding spaces are dropped and letters upper-cased. */
+export function parsePromoCode(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  const code = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (!PROMO_CODE_FORMAT.test(code)) {
+    throw unprocessable('promoCode must be 3 to 20 letters or digits');
+  }
+  return code;
+}
+
 export function parseRideRequest(body: unknown): RideRequest {
   if (!isRecord(body)) {
     throw unprocessable('Request body must be a JSON object with pickup and dropoff');
   }
-  return {
+  const req: RideRequest = {
     pickup: parsePlace(body.pickup, 'pickup'),
     dropoff: parsePlace(body.dropoff, 'dropoff'),
   };
+  const promoCode = parsePromoCode(body.promoCode);
+  if (promoCode !== undefined) req.promoCode = promoCode;
+  return req;
 }
 
 export function parseAcceptRequest(body: unknown): { driverId: string } {

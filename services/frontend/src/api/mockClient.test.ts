@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { estimateFare } from '../lib/fare';
 import { findPlace } from '../lib/places';
 import { ApiError } from './errors';
 import { createMockApi } from './mockClient';
@@ -52,5 +53,33 @@ describe('mock ride API', () => {
     const { api } = setup();
     await expect(api.requestRide({ pickup: ferry, dropoff: ferry })).rejects.toBeInstanceOf(ApiError);
     await expect(api.getTrip('nope')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('[PROMO-CODE-1] discounts the fare and records the code on estimate and request', async () => {
+    const { api } = setup();
+    const full = await api.estimateFare({ pickup: ferry, dropoff: sfo });
+    const fare = await api.estimateFare({ pickup: ferry, dropoff: sfo, promoCode: 'ride20' });
+    expect(fare.promoCode).toBe('RIDE20');
+    expect(fare.amount).toBeCloseTo(full.amount * 0.8, 2);
+    expect(fare.discount).toBeCloseTo(full.amount - fare.amount, 2);
+    const trip = await api.requestRide({ pickup: ferry, dropoff: sfo, promoCode: 'ride20' });
+    expect(trip.fare).toEqual(fare);
+  });
+
+  it('[PROMO-CODE-2] rejects unknown, malformed and expired codes with 422 and creates no trip', async () => {
+    const api = createMockApi({ latencyMs: 0, now: () => Date.parse('2026-01-01T00:00:00Z') });
+    for (const promoCode of ['NOPE99', 'not a code!', 'SPRING25']) {
+      await expect(api.estimateFare({ pickup: ferry, dropoff: sfo, promoCode })).rejects.toMatchObject({ status: 422 });
+      await expect(api.requestRide({ pickup: ferry, dropoff: sfo, promoCode })).rejects.toMatchObject({ status: 422 });
+    }
+    await expect(api.getTrip('trip-1')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('[PROMO-CODE-3] returns the plain fare when no promo code is given', async () => {
+    const { api } = setup();
+    const fare = await api.estimateFare({ pickup: ferry, dropoff: sfo });
+    expect(fare).toEqual(estimateFare(ferry, sfo));
+    expect(fare).not.toHaveProperty('promoCode');
+    expect(fare).not.toHaveProperty('discount');
   });
 });

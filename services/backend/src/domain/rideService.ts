@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { DRIVERS, PLACES } from '../data/sample';
+import { DRIVERS, PLACES, PROMO_CODES } from '../data/sample';
 import { conflict, notFound, unprocessable } from './errors';
-import { estimateFare } from './fare';
+import { applyPromo, estimateFare } from './fare';
 import {
   isTerminal,
   isTripStatus,
   type DriverProfile,
   type FareEstimate,
   type Place,
+  type PromoCode,
   type RideRequest,
   type Trip,
   type TripStatus,
@@ -22,6 +23,7 @@ export interface RideServiceOptions {
   /** Oldest rides are dropped beyond this many, so memory stays bounded. */
   maxRides: number;
   drivers?: readonly DriverProfile[];
+  promoCodes?: readonly PromoCode[];
   /** Injectable clock for tests. */
   now?: () => number;
 }
@@ -50,10 +52,12 @@ const ETA_MIN: Partial<Record<TripStatus, number>> = { driver_assigned: 4, arriv
 export class RideService {
   private readonly rides = new Map<string, RideRecord>();
   private readonly drivers: readonly DriverProfile[];
+  private readonly promoCodes: readonly PromoCode[];
   private readonly now: () => number;
 
   constructor(private readonly options: RideServiceOptions) {
     this.drivers = options.drivers ?? DRIVERS;
+    this.promoCodes = options.promoCodes ?? PROMO_CODES;
     this.now = options.now ?? Date.now;
   }
 
@@ -65,8 +69,11 @@ export class RideService {
     return this.drivers;
   }
 
+  /** The fare for a ride; a promo code is applied after surge. */
   estimate(req: RideRequest): FareEstimate {
-    return estimateFare(req.pickup, req.dropoff, this.options.surgeMultiplier);
+    const fare = estimateFare(req.pickup, req.dropoff, this.options.surgeMultiplier);
+    if (req.promoCode === undefined) return fare;
+    return applyPromo(fare, this.findPromo(req.promoCode));
   }
 
   request(req: RideRequest): Trip {
@@ -128,6 +135,15 @@ export class RideService {
     record.driverId = driver.id;
     record.assignedAt = this.now();
     return this.toTrip(record);
+  }
+
+  private findPromo(code: string): PromoCode {
+    const promo = this.promoCodes.find((p) => p.code === code);
+    if (!promo) throw unprocessable(`Promo code ${code} is not valid`);
+    if (this.now() > Date.parse(promo.expiresAt)) {
+      throw unprocessable(`Promo code ${code} has expired`);
+    }
+    return promo;
   }
 
   private find(id: string): RideRecord {

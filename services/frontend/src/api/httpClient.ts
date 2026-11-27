@@ -3,8 +3,8 @@ import type { FareEstimate, RideApi, RideRequest, Trip } from './types';
 
 /**
  * HTTP client for the rides API. Expected contract (JSON, relative to baseUrl):
- *   POST /rides/estimate   {pickup, dropoff}  -> FareEstimate
- *   POST /rides            {pickup, dropoff}  -> Trip
+ *   POST /rides/estimate   {pickup, dropoff, promoCode?}  -> FareEstimate
+ *   POST /rides            {pickup, dropoff, promoCode?}  -> Trip
  *   GET  /rides/:id                           -> Trip
  *   POST /rides/:id/cancel                    -> Trip
  */
@@ -32,7 +32,7 @@ export function createHttpApi(baseUrl: string, fetchImpl: typeof fetch = (...a) 
     return (await res.json()) as T;
   }
 
-  const body = (req: RideRequest) => JSON.stringify({ pickup: req.pickup, dropoff: req.dropoff });
+  const body = (req: RideRequest) => JSON.stringify({ pickup: req.pickup, dropoff: req.dropoff, promoCode: req.promoCode });
 
   return {
     estimateFare: (req) => call<FareEstimate>('/rides/estimate', { method: 'POST', body: body(req) }),
