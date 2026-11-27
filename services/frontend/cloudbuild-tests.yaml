@@ -1,0 +1,37 @@
+# Written by PlatformNEX (TestOps). Runs this repository’s tests and uploads
+# their JUnit results; it never builds an image, pushes or deploys.
+# The trigger is manual: PlatformNEX starts it (the daily run on main when
+# main has moved, “Run on main”, and pull request runs).
+steps:
+  - id: tests
+    name: node:20
+    entrypoint: bash
+    env:
+      - "CI=true"
+    args:
+      - -c
+      - |
+        set -o pipefail
+        mkdir -p /workspace/results
+        cd services/frontend && npm ci
+        # Package binaries (cross-env, jest, tsx, …) as npm scripts see them.
+        export PATH="$$PWD/node_modules/.bin:$$PATH"
+        # `**` in the test command matches any depth (bash expands it, on any Node version).
+        shopt -s globstar
+        # The tests’ exit status is kept for the last step, so results are uploaded even when tests fail.
+        cd services/frontend && npx vitest run --reporter=junit --outputFile=/workspace/results/junit.xml; echo $$? > /workspace/test-exit
+  - id: publish
+    name: gcr.io/cloud-builders/gsutil
+    entrypoint: bash
+    args: ['-c', 'gsutil -m cp -r /workspace/results/* gs://${_TEST_RESULTS_BUCKET}/test-results/$BUILD_ID/ || echo "No test results to upload"']
+  - id: verdict
+    name: bash
+    args: ['-c', 'exit $$(cat /workspace/test-exit 2>/dev/null || echo 1)']
+timeout: 1800s
+options:
+  logging: CLOUD_LOGGING_ONLY
+  pool:
+    name: ${_PRIVATE_POOL}
+substitutions:
+  _TEST_RESULTS_BUCKET: ivedha-mgmt-env-nonprod-test-results
+  _PRIVATE_POOL: projects/ivedha-mgmt-env-nonprod/locations/us-central1/workerPools/cloudbuild-private-pool
