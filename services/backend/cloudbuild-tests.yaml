@@ -19,7 +19,7 @@ steps:
         # `**` in the test command matches any depth (bash expands it, on any Node version).
         shopt -s globstar
         # The tests’ exit status is kept for the last step, so results are uploaded even when tests fail.
-        cd services/backend && npx tsc -p tsconfig.test.json && node --test --test-reporter=junit --test-reporter-destination=/workspace/results/junit.xml .test-build/test/*.test.js; echo $$? > /workspace/test-exit
+        npx tsc -p tsconfig.test.json && node --test --test-reporter=junit --test-reporter-destination=/workspace/results/junit.xml .test-build/test/*.test.js; echo $$? > /workspace/test-exit
   - id: publish
     name: gcr.io/cloud-builders/gsutil
     entrypoint: bash

@@ -19,7 +19,7 @@ steps:
         # `**` in the test command matches any depth (bash expands it, on any Node version).
         shopt -s globstar
         # The tests’ exit status is kept for the last step, so results are uploaded even when tests fail.
-        cd services/frontend && npx vitest run --reporter=junit --outputFile=/workspace/results/junit.xml; echo $$? > /workspace/test-exit
+        npx vitest run --reporter=junit --outputFile=/workspace/results/junit.xml; echo $$? > /workspace/test-exit
   - id: publish
     name: gcr.io/cloud-builders/gsutil
     entrypoint: bash
