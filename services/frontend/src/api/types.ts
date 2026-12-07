@@ -12,6 +12,10 @@ export interface FareEstimate {
   distanceKm: number;
   durationMin: number;
   surgeMultiplier: number;
+  /** The promo code applied to `amount`; absent when none was used. */
+  promoCode?: string;
+  /** What the promo code took off the fare, in major units; present with `promoCode`. */
+  discount?: number;
 }
 
 export type TripStatus =
@@ -42,6 +46,8 @@ export interface Trip {
 export interface RideRequest {
   pickup: Place;
   dropoff: Place;
+  /** Promo code the rider entered, if any. */
+  promoCode?: string;
 }
 
 /** What the UI needs from the backend. Implemented by the HTTP and mock clients. */

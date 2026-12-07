@@ -1,4 +1,4 @@
-import type { FareEstimate, Place } from './types';
+import type { FareEstimate, Place, PromoCode } from './types';
 
 /** Rate card for fare estimates. */
 export const RATES = {
@@ -42,4 +42,14 @@ export function estimateFare(pickup: Place, dropoff: Place, surgeMultiplier = 1)
     durationMin,
     surgeMultiplier,
   };
+}
+
+/**
+ * Takes a percentage off a fare that already includes surge. The discounted
+ * fare never drops below the minimum fare (and never rises above the original).
+ */
+export function applyPromo(fare: FareEstimate, promo: PromoCode): FareEstimate {
+  const floor = Math.min(fare.amount, RATES.minimum);
+  const amount = round(Math.max(floor, fare.amount * (1 - promo.percentOff / 100)), 2);
+  return { ...fare, amount, promoCode: promo.code, discount: round(fare.amount - amount, 2) };
 }

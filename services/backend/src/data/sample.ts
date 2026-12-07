@@ -1,4 +1,4 @@
-import type { DriverProfile, Place } from '../domain/types';
+import type { DriverProfile, Place, PromoCode } from '../domain/types';
 
 /** Pickup and drop-off points known to the service (no geocoding in the first version). */
 export const PLACES: readonly Place[] = [
@@ -20,4 +20,11 @@ export const DRIVERS: readonly DriverProfile[] = [
   { id: 'drv-2', name: 'James O.', vehicle: 'Honda Accord, black', plate: '7TRH118' },
   { id: 'drv-3', name: 'Priya N.', vehicle: 'Tesla Model 3, white', plate: '9CVB550' },
   { id: 'drv-4', name: 'Luis G.', vehicle: 'Hyundai Ioniq, blue', plate: '6WQE731' },
+];
+
+/** Promo codes riders can use; SPRING25 is kept as an example of an expired code. */
+export const PROMO_CODES: readonly PromoCode[] = [
+  { code: 'WELCOME10', percentOff: 10, expiresAt: '2099-12-31T23:59:59Z' },
+  { code: 'RIDE20', percentOff: 20, expiresAt: '2099-12-31T23:59:59Z' },
+  { code: 'SPRING25', percentOff: 25, expiresAt: '2025-06-30T23:59:59Z' },
 ];

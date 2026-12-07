@@ -47,3 +47,17 @@ export function estimateFare(pickup: Place, dropoff: Place, surgeMultiplier = 1)
 export function formatMoney(amount: number, currency: string): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
 }
+
+/** Promo codes known to the mock API, mirroring the backend's sample data. */
+export const PROMO_CODES: readonly { code: string; percentOff: number; expiresAt: string }[] = [
+  { code: 'WELCOME10', percentOff: 10, expiresAt: '2099-12-31T23:59:59Z' },
+  { code: 'RIDE20', percentOff: 20, expiresAt: '2099-12-31T23:59:59Z' },
+  { code: 'SPRING25', percentOff: 25, expiresAt: '2025-06-30T23:59:59Z' },
+];
+
+/** Takes a percentage off a fare after surge; the fare never drops below the minimum fare. */
+export function applyPromo(fare: FareEstimate, code: string, percentOff: number): FareEstimate {
+  const floor = Math.min(fare.amount, RATES.minimum);
+  const amount = round(Math.max(floor, fare.amount * (1 - percentOff / 100)), 2);
+  return { ...fare, amount, promoCode: code, discount: round(fare.amount - amount, 2) };
+}

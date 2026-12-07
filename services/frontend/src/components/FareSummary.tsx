@@ -22,6 +22,12 @@ export function FareSummary({ fare }: { fare: FareEstimate }) {
           <dd>{fare.surgeMultiplier}× pricing</dd>
         </div>
       )}
+      {fare.promoCode !== undefined && (
+        <div>
+          <dt>Promo {fare.promoCode}</dt>
+          <dd>−{formatMoney(fare.discount ?? 0, fare.currency)}</dd>
+        </div>
+      )}
     </dl>
   );
 }

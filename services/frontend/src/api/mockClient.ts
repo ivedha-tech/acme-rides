@@ -1,6 +1,6 @@
-import { estimateFare } from '../lib/fare';
+import { applyPromo, estimateFare, PROMO_CODES } from '../lib/fare';
 import { ApiError } from './errors';
-import type { Driver, RideApi, Trip, TripStatus } from './types';
+import type { Driver, FareEstimate, RideApi, RideRequest, Trip, TripStatus } from './types';
 
 export interface MockOptions {
   /** How long each trip stage lasts. */
@@ -67,22 +67,32 @@ export function createMockApi(opts: MockOptions = {}): RideApi {
     return s;
   }
 
+  /** Same rules as the backend: codes are case-insensitive, and unknown or expired ones are refused. */
+  function fareFor(req: RideRequest): FareEstimate {
+    const fare = estimateFare(req.pickup, req.dropoff, surgeMultiplier);
+    if (req.promoCode === undefined) return fare;
+    const code = req.promoCode.trim().toUpperCase();
+    if (!/^[A-Z0-9]{3,20}$/.test(code)) {
+      throw new ApiError('promoCode must be 3 to 20 letters or digits', 422);
+    }
+    const promo = PROMO_CODES.find((p) => p.code === code);
+    if (!promo) throw new ApiError(`Promo code ${code} is not valid`, 422);
+    if (now() > Date.parse(promo.expiresAt)) throw new ApiError(`Promo code ${code} has expired`, 422);
+    return applyPromo(fare, promo.code, promo.percentOff);
+  }
+
   return {
-    estimateFare: (req) => delay(() => estimateFare(req.pickup, req.dropoff, surgeMultiplier)),
+    estimateFare: (req) => delay(() => fareFor(req)),
 
     requestRide: (req) =>
       delay(() => {
         if (req.pickup.id === req.dropoff.id) {
           throw new ApiError('Pickup and drop-off must differ', 422);
         }
+        const fare = fareFor(req);
         const id = `trip-${++counter}`;
         const stored: Stored = {
-          trip: {
-            id,
-            pickup: req.pickup,
-            dropoff: req.dropoff,
-            fare: estimateFare(req.pickup, req.dropoff, surgeMultiplier),
-          },
+          trip: { id, pickup: req.pickup, dropoff: req.dropoff, fare },
           createdAt: now(),
         };
         trips.set(id, stored);

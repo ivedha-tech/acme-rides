@@ -55,13 +55,34 @@ label {
   font-weight: 600;
 }
 
-select {
+select,
+input[type='text'] {
   width: 100%;
   padding: 0.65rem 0.75rem;
   font: inherit;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
+}
+
+.promo {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.promo input {
+  flex: 1;
+  min-width: 0;
+  text-transform: uppercase;
+}
+
+.promo input::placeholder {
+  text-transform: none;
+}
+
+.promo button {
+  width: auto;
+  margin-top: 0;
 }
 
 button {

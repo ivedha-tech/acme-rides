@@ -80,4 +80,47 @@ describe('HTTP API', () => {
     const malformed = await fetch(`${base}/rides`, { method: 'POST', body: '{oops' });
     assert.equal(malformed.status, 400);
   });
+
+  it('[PROMO-CODE-1] returns a discounted fare with the applied code on estimate and request', async () => {
+    const full = await call('POST', '/rides/estimate', route);
+    const estimate = await call('POST', '/rides/estimate', { ...route, promoCode: 'welcome10' });
+    assert.equal(estimate.status, 200);
+    assert.equal(estimate.json.promoCode, 'WELCOME10');
+    assert.ok(estimate.json.amount < full.json.amount);
+    assert.ok(Math.abs(full.json.amount - estimate.json.amount - estimate.json.discount) < 0.005);
+
+    const created = await call('POST', '/rides', { ...route, promoCode: 'welcome10' });
+    assert.equal(created.status, 201);
+    assert.deepEqual(created.json.fare, estimate.json);
+    const fetched = await call('GET', `/rides/${created.json.id}`);
+    assert.deepEqual(fetched.json.fare, estimate.json);
+  });
+
+  it('[PROMO-CODE-2] rejects unknown, malformed and expired codes with 422 and creates no ride', async () => {
+    const before = (await call('GET', '/rides')).json.length;
+    for (const promoCode of ['NOPE99', 'not a code!', '', 42, 'SPRING25']) {
+      for (const path of ['/rides/estimate', '/rides']) {
+        const res = await call('POST', path, { ...route, promoCode });
+        assert.equal(res.status, 422, `${path} ${JSON.stringify(promoCode)}`);
+        assert.match(res.json.message, /promo/i);
+      }
+    }
+    assert.match((await call('POST', '/rides', { ...route, promoCode: 'SPRING25' })).json.message, /expired/);
+    assert.equal((await call('GET', '/rides')).json.length, before);
+  });
+
+  it('[PROMO-CODE-3] returns the same fare as before when no promoCode is sent', async () => {
+    const estimate = await call('POST', '/rides/estimate', route);
+    assert.equal(estimate.status, 200);
+    assert.deepEqual(Object.keys(estimate.json).sort(), [
+      'amount',
+      'currency',
+      'distanceKm',
+      'durationMin',
+      'surgeMultiplier',
+    ]);
+    const created = await call('POST', '/rides', route);
+    assert.equal(created.status, 201);
+    assert.deepEqual(created.json.fare, estimate.json);
+  });
 });

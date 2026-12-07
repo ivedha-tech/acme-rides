@@ -1,0 +1,11 @@
+feature: PROMO-CODE
+title: Promo codes at request time
+criteria:
+  - id: PROMO-CODE-1
+    text: A valid promoCode on estimate or request returns a discounted fare that records the applied code.
+  - id: PROMO-CODE-2
+    text: An unknown, malformed or expired promoCode is rejected with 422 and no ride is created.
+  - id: PROMO-CODE-3
+    text: Requests without a promoCode behave exactly as before.
+  - id: PROMO-CODE-4
+    text: The rider can enter a promo code in the request form and sees the discounted fare.
